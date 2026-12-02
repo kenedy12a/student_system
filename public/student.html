@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>frontend</title>
+    <style>
+        body { font-family: Arial, sans-serif; max-width: 600px; margin: 40px auto; padding: 20px; }
+        form { display: flex; flex-direction: column; gap: 10px; margin-bottom: 20px; }
+        input, button { padding: 8px; font-size: 16px; }
+        ul { padding-left: 20px; }
+        li { margin-bottom: 8px; }
+    </style>
+  </head>
+  <body>
+
+    <h1>Student Management System</h1>
+
+    <div id="root"></div>
+    <script type="module" src="/src/main.jsx"></script>
+
+    <form id="studentForm">
+        <h3>Add New Student</h3>
+        <input type="text" id="first_name" placeholder="First Name" required>
+        <input type="text" id="last_name" placeholder="Last Name" required>
+        <input type="email" id="email" placeholder="Email" required>
+        <input type="text" id="gender" placeholder="Gender" required>
+        <input type="date" id="date_of_birth" required>
+        <button type="submit">Add Student</button>
+    </form>
+
+    <h3>Student List</h3>
+    <ul id="studentList"></ul>
+
+    <script src="script.js"></script>
+
+
+
+  </body>
+</html>
