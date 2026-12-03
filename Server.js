@@ -32,7 +32,8 @@ const conn = mysql.createConnection({
     host:'localhost',
     user: 'root',
     password:'Kreithigh1',
-    database: 'student_system'
+    database: 'student_system',
+    allowPublicKeyRetrieval: true
 })
 
 conn.connect(function(err){
