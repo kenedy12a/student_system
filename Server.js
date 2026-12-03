@@ -31,7 +31,7 @@ app.use(session({
 const conn = mysql.createConnection({
     host:'localhost',
     user: 'root',
-    password:'Kreithigh5',
+    password:'Kreithigh1',
     database: 'student_system'
 })
 
