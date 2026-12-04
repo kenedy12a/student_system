@@ -220,7 +220,7 @@ app.post('/login', loginLimiter, function (req, res) {
             })
         }
 
-        const isMatch = await bcrypt.compare(password, user.password_hash)
+        const isMatch = await bcrypt.compare(password, user.password_hash) //comparing the user-given password to the hash
 
         if (!isMatch) {
             conn.query(
