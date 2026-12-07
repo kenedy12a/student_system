@@ -35,7 +35,7 @@ app.use(session({
 const conn = mysql.createConnection({
     host:'localhost',
     user: 'root',
-    password:'',
+    password: process.env.DB_PASSWORD,
     database: 'student_system',
     allowPublicKeyRetrieval: true
 })
