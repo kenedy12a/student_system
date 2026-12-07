@@ -178,6 +178,7 @@ function validateAcademic(req, res, next) {
     next()
 }
 
+// rate limiter for login
 const loginLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
     limit: 5,
@@ -216,7 +217,7 @@ app.post('/login', loginLimiter, function (req, res) {
         req.auditActorRole = user.role
         if (user.temp_lockout && new Date(user.temp_lockout) > new Date()) {
             return res.status(401).json({
-                message: 'Account temporarily locked. Please try again in 1 minute.'
+                message: 'Account temporarily locked. Please try again in 1 minute.' // lockout if U or P is invalid multiple times
             })
         }
 
