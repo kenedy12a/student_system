@@ -8,10 +8,14 @@ import session from 'express-session'
 import rateLimit from 'express-rate-limit'
 import path from 'path'
 import { fileURLToPath } from 'url'
+import {
+    generateSecret, verifyTotp, otpautUrl, encryptSecret, decryptSecret, assertEncryptionKey, generateRecoveryCodes, normalizeRecoveryCode
+} from './mfa.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
 dotenv.config()
+assertEncryptionKey() // stop at startup if MFA_ENCRYPTION_KEY is missing
 
 const app = express()
 app.use(cors())
@@ -31,7 +35,7 @@ app.use(session({
 const conn = mysql.createConnection({
     host:'localhost',
     user: 'root',
-    password:'Kreithigh1',
+    password:'',
     database: 'student_system',
     allowPublicKeyRetrieval: true
 })
@@ -93,6 +97,20 @@ app.use((req, res, next) => {
         if (req.method === 'POST' && req.path === '/login') {
             return writeAuditLog(req, 'login_attempt', outcome, reasonCode)
         }
+        //MFA additions
+        if (req.method === 'POST' && req.path === '/login/mfa') {
+            return writeAuditLog(req, 'mfa_verify', outcome, reasonCode)
+        }
+        if (req.method === 'POST' && req.path === '/mfa/setup') {
+            return writeAuditLog(req, 'mfa_startup_started', outcome, reasonCode)
+        }
+        if (req.method === 'POST' && req.path === '/mfa/enable') {
+            return writeAuditLog(req, 'mfa_enabled', outcome, reasonCode)
+        }
+        if (req.method === 'POST' && req.path === '/mfa/disable') {
+            return writeAuditLog(req, 'mfa_disabled', outcome, reasonCode)
+        }
+        //end MFA additions
         if (status === 401 || status === 403) {
             return writeAuditLog(req, 'unauthorized_access', 'failure', reasonCode)
         }
@@ -118,12 +136,27 @@ app.use((req, res, next) => {
     next()
 })
 
+//faculty accounts count as logged in only after second factor was verified
+//students may use MFA but it's optional
+function hasFullAccess(user) {
+    return !!user && (user.role !== 'faculty' || user.mfaVerified === true)
+}
+
+function rejectUnverified(req, res) {
+    req.auditReasonCode = 'mfa_required'
+    return res.status(403).json({
+        message: 'Two-step verification is required',
+        mfaRequired: true
+    })
+}
+
 function requireLogin(req, res, next) {
     if (!req.session.user) {
         return res.status(401).json({
             message: 'Please log in first'
         })
     }
+    if (!hasFullAccess(req.session.user)) return rejectUnverified(req, res) //mfa
     next()
 }
 
@@ -133,6 +166,7 @@ function requireFaculty(req, res, next) {
             message: 'Please log in first'
         })
     }
+    if (!hasFullAccess(req.session.user)) return rejectUnverified(req, res) //mfa
     if (req.session.user.role !== 'faculty') {
         return res.status(403).json({
             message: 'Access denied. Faculty only.'
@@ -147,6 +181,7 @@ function requireStudentOrFaculty(req, res, next) {
             message: 'Please log in first'
         })
     }
+    if (!hasFullAccess(req.session.user)) return rejectUnverified(req, res) //mfa
 
     const requestedId = Number(req.params.id)
     const loggedInUser = req.session.user
@@ -163,6 +198,25 @@ function requireStudentOrFaculty(req, res, next) {
     })
 }
 
+//used only by the MFA enrollment routes. a faculty member who has passed the PW step still has to enroll. an enrollment session can reach nothing else
+function requireMfaSession(req, res, next) {
+    const user = req.session.user
+    if (user && hasFullAccess(user)) {
+        req.mfaUser = { id: user.id, role: user.role, enrolling: false }
+        return next()
+    }
+    const enrollment = req.session.enrollment
+    if (!user && enrollment && enrollment.expires > Date.now()) {
+        req.mfaUser = { id: enrollment.id, role: enrollment.role, enrolling: true }
+        req.auditActorUserId = enrollment.id
+        req.auditActorRole = enrollment.role
+        return next()
+    }
+    if (enrollment) delete req.session.enrollment
+    return res.status(401).json({ message: 'Please log in first' })
+}
+//end mfa enrollment
+
 function validateAcademic(req, res, next) {
     const { gpa, total_credits, tuition_amount, account_balance } = req.body
     const isNum = v => v !== '' && v !== null && v !== undefined && Number.isFinite(Number(v))
@@ -177,6 +231,136 @@ function validateAcademic(req, res, next) {
         return res.status(400).json({ message: 'Account balance must be a number'})
     next()
 }
+
+//mfa helpers
+const query = (sql, params = []) => new Promise((resolve, reject) => {
+    conn.query(sql, params, (err, results) => err ? reject(err) : resolve(results))
+})
+
+const LOCKOUT_SQL =
+    'UPDATE allusers SET failed_login_attempts = failed_login_attempts + 1, ' + 
+    'temp_lockout = CASE WHEN failed_login_attempts + 1 >= 3 THEN DATE_ADD(NOW(), INTERVAL 1 MINUTE) ELSE temp_lockout END WHERE id = ?'
+
+//create the real session (new session id prevents a session fixation)
+function establishSession(req, user, mfaVerified) {
+    return new Promise((resolve, reject) => {
+        req.session.regenerate((err) => {
+            if (err) return reject(err)
+
+                req.session.user = { id: user.id, role: user.role, mfaVerified }
+
+                req.session.save((err) => ? reject(err) : resolve())
+        })
+    })
+}
+
+async function startSession(req, res, user, mfaVerified = false) {
+    try {
+        await establishSession(req, user, mfaVerified)
+        res.json({
+            message: 'Login successful',
+            user: { id: user.id, first_name: user.first_name, role: user.role }
+        })
+    } catch (err) {
+        res.status(500).json({ error: 'Session error' })
+    }
+}
+//faculty w/o mfa, right PW but this session can only enroll
+function beginEnrollment(req, res, user) {
+    req.auditReasonCode = 'mfa_enrollment_required'
+    req.session.regenerate((err) => {
+        if (err) return res.status(500).json({ error: 'Session error' })
+
+        req.session.enrollment = {
+            id: user.id,
+            role: user.role,
+            expires: Date.now() + 10 * 60 * 1000,
+            attempts: 0
+        }
+
+        req.session.save((err) => {
+            if (err) return res.status(500).json({ error: 'Session error' })
+
+            res.json({
+                message: 'Two-step verification must be set up before you can continue',
+                enroll
+            })
+        })
+    })
+}
+
+//PW correct but still needs a second factor. this session only remembers 'who' for 5 minutes and grants no access to anything
+function beginMfaChallenge(req, res, user) {
+    req.auditReasonCode = 'mfa_required'
+    req.session.regenerate((err) => {
+        if (err) return res.status(500).json({ error: 'Session error '})
+
+        req.session.pendingMfa = {
+            id: user.id,
+            role: user.rol,
+            expires: Date.now() + 5 * 60 * 1000,
+            attempts: 0
+        }
+
+        req.session.save((err) => {
+            if (err) return res.status(500).json({ error: 'Session error'})
+
+            res.json({ message: 'Enter your authentication code', mfaRequired: true})
+        })
+    })
+}
+
+//accepts either a 6 digit code or recovery code
+async function checkSecondFactor(user, rawCode) {
+    const raw = String(rawCode ?? '').trim()
+
+    if (/^\d{3}\s?\d{3}$/.test(raw)) {
+        const secret = decryptSecret(user.mfa_secret)
+        const step = verifyTotp(secret, raw, { afterStep: user.mfa_last_step })
+        if (step === null) return false
+        //only one request can claim a given step, so code can't be used twice
+        const result = await query(
+            'UPDATE allusers SET mfa_last_step = ? WHERE id = ? AND (mfa_last_step IS NULL OR mfa_last_step < ?)',
+            [step, user.id, step]
+        )
+        return result.affectedRows === 1
+    }
+
+    const code = normalizeRecoveryCode(raw)
+    if (!code) return false
+    const rows = await query(
+        'SELECT id, code_hash FROM mfa_recovery_codes WHERE user_id = ? AND used_at IS NULL',
+        [user.id]
+    )
+    for (const row of rows) {
+        if (await bcrypt.compare(code, row.code_hash)) {
+            const result = await query(
+                'UPDATE mfa_recovery_codes SET used_at = NOW() WHERE id = ? AND used_at IS NULL',
+                [row.id]
+            )
+            return result.affectedRows === 1
+        }
+    }
+    return false
+}
+
+//optional QR code (runs if you run 'npm install qrcode)
+async function makeQr(url) {
+    try {
+        const mod = await import('qrcode')
+        return await mod.default.toDataURL(url)
+    } catch {
+        return null
+    }
+}
+
+const mfaLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 10,
+    message: { message: 'Too many attempts. Please try again later.'}
+})
+
+
 
 // rate limiter for login
 const loginLimiter = rateLimit({
@@ -198,6 +382,15 @@ app.get('/login.js', (req, res) => {
 
 app.get('/student.html', requireLogin, (req, res) => {
     res.sendFile(path.join(__dirname, 'public', 'student.html'))
+})
+
+//faculty page cannot be opened without MFA
+app.get('/students.html', requireLogin, (req, res) => {
+    res.sendFile(path.join(__dirname, 'public', 'students.html'))
+})
+
+app.get('/security.html', requireMfaSession, (req, res) => {
+    res.sendFile(path.join(__dirname, 'public', 'security.html'))
 })
 
 app.use(express.static(path.join(__dirname, 'public')))
@@ -235,6 +428,23 @@ app.post('/login', loginLimiter, function (req, res) {
             )
             return
         }
+
+        //with MFA on, the failed-attempt counter is cleared only after the code is verified too
+        if (user.mfa_enabled) return beginMfaChallenge(req, res, user)
+
+        conn.query(
+            'UPDATE allusers SET failed_login_attempts = 0, temp_lockout = NULL WHERE id =?',
+            [user.id],
+            (err) => {
+                if (err) return res.status(500).json({ error: 'Database error' })
+
+                //faculty must have MFA, no PW-only faculty session exists
+                if (user.role === 'faculty') return beginEnrollment(req, res, user)
+                
+                startSession(req, res, user, false)
+            }
+        )
+
 
         conn.query(
             'UPDATE allusers SET failed_login_attempts = 0, temp_lockout = NULL WHERE id = ?',
@@ -292,6 +502,133 @@ app.get('/me', requireLogin, (req, res) => {
         id: req.session.user.id,
         role: req.session.user.role
     })
+})
+
+//mfa routes: step 2 of login
+app.post('/login/mfa', mfaLimiter, async function (req, res) {
+    const pending = req.session.pendingMfa
+    if (!pending || pending.expires < Date.now()) {
+        if (pending) delete req.session.pendingMfa
+        req.auditReasonCode = 'mfa_session_expired'
+        return res.status(401).json({ message: 'Your login expired. Please login again.' })
+    }
+    req.auditActorUserId = pending.id
+    req.auditActorRole = pending.role
+
+    const { code } = req.body
+    if (typeof code !== 'string' || code.length === 0 || code.length > 32) {
+        return res.status(400).json({ message: 'Enter your authentication code' })
+    }
+
+    try {
+        const rows = await query('SELECT * FROM allusers WHERE id = ?', [pending.id])
+        const user = rows[0]
+        if (!user || !user.mfa_enabled) {
+            delete req.session.pendingMfa
+            return res.status(401).json({ message: 'Please log in again' })
+        }
+        if (user.temp_lockout && new Date(user.temp_lockout) > new Date()) {
+            req.auditReasonCode = 'account_locked'
+            return res.status(401).json({ message: 'Account temporarily locked. Please try again in 1 minute.' })
+        }
+
+        if (!(await checkSecondFactor(user, code))) {
+            await query(LOCKOUT_SQL, [user.id])
+            pending.attempts += 1
+            req.auditReasonCode = 'mfa_code_invalid'
+            if (pending.attempts >= 5) {
+                delete req.session.pendingMfa //must enter the PW again
+            }
+            return res.status(401).json({ message: 'Invalid authentication code' })
+        }
+
+        await query('UPDATE allusers SET failed_login_attemptss = 0, temp_lockout = NULL WHERE id = ?', [user.id])
+        startSession(req, res, user, true)
+    } catch (err) {
+        console.error('MFA verification error:', err.message)
+        res.status(500).json({ message: 'Server error' })
+    }
+})
+
+// Confirm the first code, turn MFA on, and hand out recovery codes (shown only this once).
+// For a faculty member who was forced to enroll, this is also what completes the login.
+app.post('/mfa/enable', requireMfaSession, mfaLimiter, async function (req, res) {
+    const { code } = req.body
+    try {
+        const id = req.mfaUser.id
+        const [user] = await query('SELECT mfa_enabled, mfa_pending_secret FROM allusers WHERE id = ?', [id])
+        if (user.mfa_enabled) return res.status(409).json({ message: 'MFA is already enabled' })
+        if (!user.mfa_pending_secret) {
+            return res.status(400).json({ message: 'Start setup first' })
+        }
+
+        const secret = decryptSecret(user.mfa_pending_secret)
+        const step = verifyTotp(secret, code)
+        if (step === null) {
+            req.auditReasonCode = 'mfa_code_invalid'
+            if (req.mfaUser.enrolling) {
+                const enrollment = req.session.enrollment
+                enrollment.attempts += 1
+                if (enrollment.attempts >= 5) delete req.session.enrollment // must log in again
+            }
+            return res.status(401).json({ message: 'That code is not correct. Check the app and try again.' })
+        }
+
+        const recoveryCodes = generateRecoveryCodes()
+        const hashes = await Promise.all(recoveryCodes.map(c => bcrypt.hash(normalizeRecoveryCode(c), 10)))
+        await query('DELETE FROM mfa_recovery_codes WHERE user_id = ?', [id])
+        for (const hash of hashes) {
+            await query('INSERT INTO mfa_recovery_codes (user_id, code_hash) VALUES (?, ?)', [id, hash])
+        }
+        await query(
+            'UPDATE allusers SET mfa_enabled = TRUE, mfa_secret = mfa_pending_secret, mfa_pending_secret = NULL, mfa_last_step = ? WHERE id = ?',
+            [step, id]
+        )
+
+        if (req.mfaUser.enrolling) {
+            // The user just proved they hold the new second factor, so the login is complete
+            const [fresh] = await query('SELECT id, first_name, role FROM allusers WHERE id = ?', [id])
+            await establishSession(req, fresh, true)
+            return res.json({ message: 'MFA enabled', recoveryCodes, loggedIn: true })
+        }
+        res.json({ message: 'MFA enabled', recoveryCodes })
+    } catch (err) {
+        console.error('MFA enable error:', err.message)
+        res.status(500).json({ message: 'Server error' })
+    }
+})
+
+// Turning MFA off needs the password AND a current code
+app.post('/mfa/disable', requireLogin, mfaLimiter, async function (req, res) {
+    if (req.session.user.role === 'faculty') {
+        req.auditReasonCode = 'mfa_required_for_role'
+        return res.status(403).json({ message: 'Two-step verification cannot be turned off for faculty accounts' })
+    }
+    const { password, code } = req.body
+    if (typeof password !== 'string' || typeof code !== 'string') {
+        return res.status(400).json({ message: 'Password and code are required' })
+    }
+    try {
+        const id = req.session.user.id
+        const [user] = await query('SELECT * FROM allusers WHERE id = ?', [id])
+        if (!user.mfa_enabled) return res.status(409).json({ message: 'MFA is not enabled' })
+
+        const passwordOk = await bcrypt.compare(password, user.password_hash)
+        if (!passwordOk || !(await checkSecondFactor(user, code))) {
+            req.auditReasonCode = 'mfa_code_invalid'
+            return res.status(401).json({ message: 'Password or code is incorrect' })
+        }
+
+        await query(
+            'UPDATE allusers SET mfa_enabled = FALSE, mfa_secret = NULL, mfa_pending_secret = NULL, mfa_last_step = NULL WHERE id = ?',
+            [id]
+        )
+        await query('DELETE FROM mfa_recovery_codes WHERE user_id = ?', [id])
+        res.json({ message: 'MFA disabled' })
+    } catch (err) {
+        console.error('MFA disable error:', err.message)
+        res.status(500).json({ message: 'Server error' })
+    }
 })
 
 

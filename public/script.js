@@ -2,6 +2,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // 1. HANDLE LOGIN FORM (Runs only if we are on the login page)
     const loginForm = document.getElementById('loginForm');
+    const mfaForm = document.getElementById('mfaForm');
     if (loginForm) {
         loginForm.addEventListener('submit', async (e) => {
             e.preventDefault();
@@ -19,7 +20,17 @@ document.addEventListener('DOMContentLoaded', () => {
 
                 const data = await response.json();
 
-                if (response.ok) {
+                if (response.ok && data.mfaRequired) {
+                    //password was right, ask for the second step
+                    document.getElementById('password').value = '';
+                    loginForm.hidden = true;
+                    mfaForm.hidden = false;
+                    if (messageE1) messageE1.textContent = '';
+                    document.getElementById('mfaCode').focus();
+                } else if (response.ok && data.enrollmentRequired) {
+                    //faculty account without two-step verification: set it up first
+                    window.location.href = 'security.html';
+                } else if (response.ok) {
                     // SUCCESS: Redirect to your student management page
                     window.location.href = 'students.html'; 
                 } else {
@@ -27,6 +38,40 @@ document.addEventListener('DOMContentLoaded', () => {
                 }
             } catch (err) {
                 console.error('Login error:', err);
+            }
+        });
+    }
+
+    //1b HANDLE THE MFA CODE FORM
+    if (mfaForm) {
+        mfaForm.addEventListener('submit', async (e) => {
+            e.preventDefault();
+
+            const code = document.getElementById('mfaCode').value;
+            const messageE1 = document.getElementById('message');
+
+            try {
+                const response = await fetch('/login/mfa', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    bodoy: JSON.stringify({ code })
+                })
+
+                const data = await response.json();
+
+                if (response.ok) {
+                    window.location.href = 'students.html';
+                } else {
+                    if (messageE1) messageE1.textContent = data.message || 'Verification failed';
+                    document.getElementById('mfaCode').value = '';
+                    //session expired or too many wrong codes; start over with password
+                    if (response.status === 401 && /log in again/i.test(data.message || '')) {
+                        mfaForm.hidden = true;
+                        loginForm.hidden = false;
+                    }
+                }
+            } catch (err) {
+                console.error('MFA error:', err);
             }
         });
     }

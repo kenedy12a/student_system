@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+
+    <head>
+        <meta charset="UTF-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+
+        <title>Security settings</title>
+        <style>
+            body { font-family: Arial, sans-serif; max-width: 600px; margin: 40px auto; padding: 20px; }
+            form, .box { display: flex; flex-direction: column; gap: 10px; margin-bottom: 20px; }
+            input, button { padding: 8px; font-size: 16px; }
+            code { word-break: break-all; }
+            #recoveryList { font-family: monospace; font-size: 18px; line-height: 1.6; }
+        </style>
+
+    </head>
+    <body>
+        <p><a href="students.html">&larr; Back to students</a></p>
+        <h1>Security settings</h1>
+        <h3>Two-step verification</h3>
+        <p id="status">Loading...</p>
+        <p id="required" hidden><strong>Your faculty account must use two-step verification. Set it up to continue.</strong></p>
+
+        <!--not enabled yet-->
+        <div id="offSection" hidden>
+            <button id="startSetup" type="button">Set up two-step verification</button>
+        </div>
+
+        <!--setup in progresss-->
+        <div id="setupSection" hidden>
+            <ol>
+                <li>Open an authenticator app</li>
+                <li>Add an account, using the QR code or by typing in this key:
+                    <div class="box">
+                        <img id="qr" alt="QR code" hidden width="200" height="200">
+                        <code id="secret"></code>
+                    </div>
+                </li>
+                <li>Enter the _-digit code the app shows:</li>
+            </ol>
+            <form id="enableForm">
+                <input id="enableCode" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="123456" required>
+                <button type="submit">Turn on</button>
+            </form>
+        </div>
+
+        <!--recovery codes, shown once-->
+        <div id="recoverySection" hidden>
+            <h3>Save your recovery codes</h3>
+            <p>Each code works once if you lose your phone. They won't be shown again.</p>
+            <div id="recoveryList"></div>
+            <p id="continueBox" hidden><a id="continueLink" href="students.html">I have saved my codes &mdash; continue</a></p>
+        </div>
+
+        <!--enabled-->
+        <div id="onSection" hidden>
+            <p id="remaining"></p>
+            <p id="facultyNode" hidden>Two-step verification is required for faculty accounts and cannot be turned off.</p>
+            <h4 id="disableTitle">Turn off two-step verification</h4>
+            <form id="disableForm">
+                <input id="disablePassword" type="password" placeholder="Password" autocomplete="current-password" required>
+                <input id="disableCode" type="text" maxlength="32" placeholder="Authentication or recovery code" required>
+                <button type="submit">Turn off</button>
+            </form>
+        </div>
+
+        <p id="message"></p>
+        <script src="security.js"></script>
+    </body>
+
+</html>
