@@ -249,7 +249,7 @@ function establishSession(req, user, mfaVerified) {
 
                 req.session.user = { id: user.id, role: user.role, mfaVerified }
 
-                req.session.save((err) => ? reject(err) : resolve())
+                req.session.save((err) => err ? reject(err) : resolve())
         })
     })
 }
