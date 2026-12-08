@@ -80,7 +80,7 @@ app.use((req, res, next) => {
     res.on('finish', () => {
         const status = res.statusCode
         const outcome = status >= 400 ? 'failure' : 'success'
-        const reasonCode = req.method === 'POST' && req.path === '/login' && status === 401
+        const reasonCode = req.auditReasonCode ?? (req.method === 'POST' && req.path === '/login' && status === 401
             ? 'login_failed'
             : status === 429
                 ? 'rate_limited'
@@ -92,7 +92,7 @@ app.use((req, res, next) => {
                             ? 'server_error'
                             : status >= 400
                                 ? 'request_rejected'
-                                : null
+                                : null)
 
         if (req.method === 'POST' && req.path === '/login') {
             return writeAuditLog(req, 'login_attempt', outcome, reasonCode)

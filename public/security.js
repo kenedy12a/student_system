@@ -25,14 +25,14 @@ async function refresh() {
         return
     }
     const data = await response.json()
-    $('required').hidden = !data.enrollementRequired
+    $('required').hidden = !data.enrollmentRequired
     if (data.enabled) {
         $('status').textContent = 'Two-step verification is ON.'
-        $('remaining').textContent = 'Recovery codes left: ${data.recoveryCodesRemaining}'
+        $('remaining').textContent = `Recovery codes left: ${data.recoveryCodesRemaining}`
         //faculty cannot turn it off
         $('disableForm').hidden = !data.canDisable
-        $('disableTitle').hiddten = !data.canDisable
-        $('facultyNote').hiddten = data.canDisable
+        $('disableTitle').hidden = !data.canDisable
+        $('facultyNote').hidden = data.canDisable
         show('onSection')
     } else {
         $('status').textContent = 'Two-step verification is OFF.'
@@ -50,7 +50,7 @@ $('startSetup').addEventListener('click', async () => {
         $('qr').src = data.qr
         $('qr').hidden = false
     }
-    show('startupSection')
+    show('setupSection')
 })
 
 $('enableForm').addEventListener('submit', async (e) => {

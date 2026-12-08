@@ -51,12 +51,12 @@ export function totpAt(secretBase32, step, digits = 6) {
     return String(binary % 10 ** digits).padStart(digits, '0')
 }
 
-//returns the matching step number
-//afterStep blocks replay, an old step is rejected
-
-export function verifyTotp(secretBase32, code, { now = Date.now(), window = 1, afterStep = null} = {}) {
+// Returns the matching step number, or null. Allows one step of clock drift either way.
+// afterStep blocks replay: a step that was already used (or an older one) is rejected.
+export function verifyTotp(secretBase32, code, { now = Date.now(), window = 1, afterStep = null } = {}) {
     const cleaned = String(code ?? '').replace(/\s+/g, '')
-    const current = Math.floor(noew / 1000 / STEP_SECONDS)
+    if (!/^\d{6}$/.test(cleaned)) return null
+    const current = Math.floor(now / 1000 / STEP_SECONDS)
     const given = Buffer.from(cleaned)
     let matched = null
     for (let offset = -window; offset <= window; offset++) {
@@ -71,8 +71,9 @@ export function verifyTotp(secretBase32, code, { now = Date.now(), window = 1, a
 }
 
 export function otpauthUrl({ secret, account, issuer }) {
-    const label = encodeURIComponent(issuer) + ';' + encodeURIComponent(account)
-    return 'otpauth://totp/${label}?secret=$&issuer=${encodeURIComponent(issuer)}' + '&algorithm=SHA1&digits=6&period=${STEP_SECONDS}'
+    const label = encodeURIComponent(issuer) + ':' + encodeURIComponent(account)
+    return `otpauth://totp/${label}?secret=${secret}&issuer=${encodeURIComponent(issuer)}` +
+        `&algorithm=SHA1&digits=6&period=${STEP_SECONDS}`
 }
 
 //encrypting the secret before stored in database

@@ -25,7 +25,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     document.getElementById('password').value = '';
                     loginForm.hidden = true;
                     mfaForm.hidden = false;
-                    if (messageE1) messageE1.textContent = '';
+                    if (messageEl) messageEl.textContent = '';
                     document.getElementById('mfaCode').focus();
                 } else if (response.ok && data.enrollmentRequired) {
                     //faculty account without two-step verification: set it up first
@@ -48,13 +48,13 @@ document.addEventListener('DOMContentLoaded', () => {
             e.preventDefault();
 
             const code = document.getElementById('mfaCode').value;
-            const messageE1 = document.getElementById('message');
+            const messageEl = document.getElementById('message');
 
             try {
                 const response = await fetch('/login/mfa', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    bodoy: JSON.stringify({ code })
+                    body: JSON.stringify({ code })
                 })
 
                 const data = await response.json();
@@ -62,7 +62,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (response.ok) {
                     window.location.href = 'students.html';
                 } else {
-                    if (messageE1) messageE1.textContent = data.message || 'Verification failed';
+                    if (messageEl) messageEl.textContent = data.message || 'Verification failed';
                     document.getElementById('mfaCode').value = '';
                     //session expired or too many wrong codes; start over with password
                     if (response.status === 401 && /log in again/i.test(data.message || '')) {
