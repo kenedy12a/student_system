@@ -32,7 +32,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     window.location.href = 'security.html';
                 } else if (response.ok) {
                     // SUCCESS: Redirect to your student management page
-                    window.location.href = 'students.html'; 
+                    window.location.href = 'student.html'; 
                 } else {
                     if (messageEl) messageEl.textContent = data.message || 'Login failed';
                 }
@@ -60,7 +60,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 const data = await response.json();
 
                 if (response.ok) {
-                    window.location.href = 'students.html';
+                    window.location.href = 'student.html';
                 } else {
                     if (messageEl) messageEl.textContent = data.message || 'Verification failed';
                     document.getElementById('mfaCode').value = '';

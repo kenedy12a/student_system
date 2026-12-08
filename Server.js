@@ -386,7 +386,7 @@ app.get('/student.html', requireLogin, (req, res) => {
 
 //faculty page cannot be opened without MFA
 app.get('/students.html', requireLogin, (req, res) => {
-    res.sendFile(path.join(__dirname, 'public', 'students.html'))
+    res.sendFile(path.join(__dirname, 'public', 'student.html'))
 })
 
 app.get('/security.html', requireMfaSession, (req, res) => {
