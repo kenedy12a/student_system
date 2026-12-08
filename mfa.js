@@ -23,7 +23,7 @@ export function base32Decode(str) {
     const bytes = []
     for (const ch of clean) {
         const idx = BASE32.indexOf(ch)
-        if (idk === -1) throw new Error('Invalid base32 secret')
+        if (idx === -1) throw new Error('Invalid base32 secret')
         value = (value << 5) | idx
         bits += 5
         if (bits >= 8) {
