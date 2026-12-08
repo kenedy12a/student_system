@@ -515,6 +515,44 @@ app.post('/login/mfa', mfaLimiter, async function (req, res) {
     }
 })
 
+app.get('/mfa/status', requireMfaSession, async function (req, res) {
+    try {
+        const id = req.mfaUser.id
+        const [user] = await query('SELECT mfa_enabled FROM allusers WHERE id = ?', [id])
+        const [{ remaining }] = await query(
+            'SELECT COUNT(*) AS remaining FROM mfa_recovery_codes WHERE user_id = ? AND used_at IS NULL',
+            [id]
+        )
+        res.json({
+            enabled: !!user.mfa_enabled,
+            enrollmentRequired: req.mfaUser.enrolling,
+            canDisable: req.mfaUser.role !== 'faculty',
+            recoveryCodesRemaining: remaining
+        })
+    } catch (err) {
+        res.status(500).json({ message: 'Database error' })
+    }
+})
+
+// Start setup: create a secret and show it. MFA is not on until the first code is confirmed.
+app.post('/mfa/setup', requireMfaSession, mfaLimiter, async function (req, res) {
+    try {
+        const id = req.mfaUser.id
+        const [user] = await query('SELECT email, mfa_enabled FROM allusers WHERE id = ?', [id])
+        if (user.mfa_enabled) {
+            return res.status(409).json({ message: 'MFA is already enabled' })
+        }
+        const secret = generateSecret()
+        await query('UPDATE allusers SET mfa_pending_secret = ? WHERE id = ?', [encryptSecret(secret), id])
+
+        const url = otpauthUrl({ secret, account: user.email, issuer: 'Student System' })
+        res.json({ secret, otpauthUrl: url, qr: await makeQr(url) })
+    } catch (err) {
+        console.error('MFA setup error:', err.message)
+        res.status(500).json({ message: 'Server error' })
+    }
+})
+
 // Confirm the first code, turn MFA on, and hand out recovery codes (shown only this once).
 // For a faculty member who was forced to enroll, this is also what completes the login.
 app.post('/mfa/enable', requireMfaSession, mfaLimiter, async function (req, res) {

@@ -70,7 +70,7 @@ export function verifyTotp(secretBase32, code, { now = Date.now(), window = 1, a
     return matched
 }
 
-export function otpautUrl({ secret, account, issuer }) {
+export function otpauthUrl({ secret, account, issuer }) {
     const label = encodeURIComponent(issuer) + ';' + encodeURIComponent(account)
     return 'otpauth://totp/${label}?secret=$&issuer=${encodeURIComponent(issuer)}' + '&algorithm=SHA1&digits=6&period=${STEP_SECONDS}'
 }
