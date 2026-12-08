@@ -9,7 +9,7 @@ import rateLimit from 'express-rate-limit'
 import path from 'path'
 import { fileURLToPath } from 'url'
 import {
-    generateSecret, verifyTotp, otpautUrl, encryptSecret, decryptSecret, assertEncryptionKey, generateRecoveryCodes, normalizeRecoveryCode
+    generateSecret, verifyTotp, otpauthUrl, encryptSecret, decryptSecret, assertEncryptionKey, generateRecoveryCodes, normalizeRecoveryCode
 } from './mfa.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -102,7 +102,7 @@ app.use((req, res, next) => {
             return writeAuditLog(req, 'mfa_verify', outcome, reasonCode)
         }
         if (req.method === 'POST' && req.path === '/mfa/setup') {
-            return writeAuditLog(req, 'mfa_startup_started', outcome, reasonCode)
+            return writeAuditLog(req, 'mfa_setup_started', outcome, reasonCode)
         }
         if (req.method === 'POST' && req.path === '/mfa/enable') {
             return writeAuditLog(req, 'mfa_enabled', outcome, reasonCode)
@@ -297,7 +297,7 @@ function beginMfaChallenge(req, res, user) {
 
         req.session.pendingMfa = {
             id: user.id,
-            role: user.rol,
+            role: user.role,
             expires: Date.now() + 5 * 60 * 1000,
             attempts: 0
         }
@@ -444,45 +444,10 @@ app.post('/login', loginLimiter, function (req, res) {
                 startSession(req, res, user, false)
             }
         )
-
-
-        conn.query(
-            'UPDATE allusers SET failed_login_attempts = 0, temp_lockout = NULL WHERE id = ?',
-            [user.id],
-            (err) => {
-                if (err) return res.status(500).json({ error: 'Database error' })
-
-                req.session.regenerate((err) => {
-                    if (err) {
-                        return res.status(500).json({ error: 'Session error' })
-                    }
-
-                    req.session.user = {
-                        id: user.id,
-                        role: user.role
-                    }
-
-                    req.session.save((err) => {
-                        if (err) {
-                            return res.status(500).json({ error: 'Session error' })
-                        }
-
-                        res.json({
-                            message: 'Login successful',
-                            user: {
-                                id: user.id,
-                                first_name: user.first_name,
-                                role: user.role
-                            }
-                        })
-                    })
-                })
-            }
-        )
     })
 })
 
-app.post('/logout', requireLogin, function(req, res) {
+app.post('/logout', function(req, res) {
     req.session.destroy(function(err) {
         if (err) {
             return res.status(500).json({
@@ -510,7 +475,7 @@ app.post('/login/mfa', mfaLimiter, async function (req, res) {
     if (!pending || pending.expires < Date.now()) {
         if (pending) delete req.session.pendingMfa
         req.auditReasonCode = 'mfa_session_expired'
-        return res.status(401).json({ message: 'Your login expired. Please login again.' })
+        return res.status(401).json({ message: 'Your login expired. Please log in again.' })
     }
     req.auditActorUserId = pending.id
     req.auditActorRole = pending.role
@@ -542,7 +507,7 @@ app.post('/login/mfa', mfaLimiter, async function (req, res) {
             return res.status(401).json({ message: 'Invalid authentication code' })
         }
 
-        await query('UPDATE allusers SET failed_login_attemptss = 0, temp_lockout = NULL WHERE id = ?', [user.id])
+        await query('UPDATE allusers SET failed_login_attempts = 0, temp_lockout = NULL WHERE id = ?', [user.id])
         startSession(req, res, user, true)
     } catch (err) {
         console.error('MFA verification error:', err.message)
