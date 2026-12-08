@@ -283,7 +283,7 @@ function beginEnrollment(req, res, user) {
 
             res.json({
                 message: 'Two-step verification must be set up before you can continue',
-                enroll
+                enrollmentRequired: true
             })
         })
     })
